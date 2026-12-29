@@ -1,52 +1,79 @@
 # Context Vault
 
-Compact a long chat, keep corrected facts easy to find, and look up source files by name or symbol. The Python package runs locally with the standard library on Python 3.10 or newer.
+**Shorten a conversation while keeping the evidence that matters.** Pin exact messages, recall corrected facts and find source files by symbol. Everything runs locally with the Python standard library.
 
-## Try it from a checkout
+[Quick start](#quick-start) · [Pin evidence](#pin-evidence) · [Python API](#python-api) · [Fact recall](#fact-recall) · [File search](#file-search) · [Privacy](#privacy)
+
+## Quick start
+
+Use **Python 3.10+** from the repository root. No model or API key is required.
 
 ```sh
 python -m context_vault example.json --tail 2
-python -m unittest discover -s tests
 ```
 
-The example changes a departure gate from 16 to 18. The checkpoint records the sequence of events. The ledger lists only gate 18 as current. The command emits a JSON object with `messages` and `metrics`. For this fixture the estimated size falls from 188 to 140 tokens. Estimates use four characters per token plus message overhead.
+In the [travel example](example.json), the departure gate changes from **16 to 18**. The checkpoint records the change. The current fact ledger lists only gate 18.
 
-The command accepts a UTF-8 JSON array of messages from a file or standard input. Every row needs a `role` and string `content`. The supported roles are `system`, `user`, `assistant` and `tool`. The first row and the last eight rows are protected by default. Set `--tail` to retain a different number of recent messages, with a minimum of two. The `--target` parameter is a soft token budget. Check the resulting size against your model's tokenizer before sending a request.
+| Run | Estimated size | What you get |
+| --- | ---: | --- |
+| Original history | 188 tokens | All six messages |
+| Compact history | **140 tokens** | The corrected gate and recent conversation |
+| Pin the original observation | 188 tokens | The full history because the shorter version omitted the observation |
 
-## Use it in a conversation loop
+The CLI returns JSON with `messages` and `metrics`. Estimates use four characters per token plus message overhead. Check the selected result with your model’s tokenizer before sending it.
+
+**Bring your own history.** Pass a UTF-8 JSON array as a file or on standard input. Each message needs a `role` of `system`, `user`, `assistant` or `tool` and a string `content`.
+
+| Option | Behavior |
+| --- | --- |
+| `--tail N` | Keep the first message and the latest N messages. The default is 8 recent messages and the minimum is 2. |
+| `--target N` | Set a soft token budget. Protected content can exceed it. |
+| `--pin N` | Require the complete message at zero-based index N. Repeat for multiple messages. |
+| `--stats-only` | Leave message text out of the JSON response. |
+| `--spill-dir PATH` | Store original folded tool output on disk for later retrieval. |
+
+## Pin evidence
+
+```sh
+python -m context_vault example.json --tail 2 --pin 2 --stats-only
+```
+
+This pins the third message, a long observation about the departure board. Look for **`guard.fallback: true`**. The attempted rewrite cost `guard.candidate_tokens`, while `metrics.tokens_after` reports the size of the selected history.
+
+If a pin disappears or changes, Context Vault **returns the original history**. Recheck the context limit before sending it. Pins require matching whole message objects, including roles, call IDs and duplicate occurrences, in the original order. A pin preserves evidence without guaranteeing how a model will use it.
+
+## Python API
+
+Keep **one compactor per conversation** and supply the original history on each turn. This preserves the source of earlier corrections.
 
 ```python
 import json
 from pathlib import Path
-from context_vault import InstantCompactor
+from context_vault import InstantCompactor, checked_compress
 
 history = json.loads(Path("example.json").read_text(encoding="utf-8"))
 memory = InstantCompactor(threshold_tokens=220, protect_last_n=2)
 memory.maybe_prepare_ahead(history)
-memory.background.wait_idle()  # For this demonstration only.
+memory.background.wait_idle()  # Wait only for this demonstration.
 result = memory.compress(history)
 
 assert result.metrics.prefix_preserved
 assert result.extraction.active_kv["departure gate"].value == "18"
 print(result.metrics.path_taken)
 print(result.ledger_text)
+
+pinned = checked_compress(memory, history, pins=[0, 2])
+assert pinned["guard"]["fallback"]
+assert pinned["messages"] == history
 ```
 
-Use one instance per conversation. Pass the original history on each turn so that earlier corrections stay available. Call `maybe_prepare_ahead` after a turn to prepare an extractive checkpoint once the history reaches 70% of the threshold. Appended messages extend a matching checkpoint. Edits invalidate the affected span. Calling `compress` directly works even when preparation is incomplete.
+- **Prepare after a turn.** At 70% of the threshold, `maybe_prepare_ahead` can start building a checkpoint in the background. Appends extend a matching checkpoint. Edits invalidate the affected span. You can call `compress` before preparation finishes.
+- **Compact the middle.** The compactor can replace long tool results with short references. When needed, it summarizes the middle and inserts a bounded fact ledger before the latest user message. Summaries may omit details. It avoids expanding the history or rewriting a fully protected conversation.
+- **Clear cached analysis.** The process keeps up to 2,048 analysis entries. Call `context_vault.compact.clear_dissect_cache()` to clear them.
 
-The compactor first tries to replace large middle tool outputs with short references. If the result exceeds the target, it summarizes the middle and keeps a bounded fact ledger before the latest user message. It skips the rewrite when the protected rows cover the conversation or the rewrite would expand it. Summaries may omit details. A 2,048-entry process cache speeds up repeated message analysis. Call `context_vault.compact.clear_dissect_cache()` to clear it.
+## Fact recall
 
-## Keep exact evidence during compression
-
-```sh
-python -m context_vault example.json --tail 2 --pin 2 --stats-only
-```
-
-Use one `--pin` per required message. Indexes start at zero. The example protects a long original observation. If compression omits or changes a pinned message, the selected output falls back to the entire input history. Read `guard.fallback` and recheck your context limit before sending it. The `metrics` object describes the selected output and `guard.candidate_tokens` estimates the attempted compression. Use `--stats-only` to omit message text from the JSON response.
-
-In Python, call `context_vault.checked_compress(memory, history, pins=[0, 2])` with the same prepared compactor. Required messages must appear intact, in their original order and with their original multiplicity. Equality compares complete message objects, including the role and any call IDs. This ensures the specified evidence is available. It cannot ensure a model interprets it correctly. Compaction can still write a spill journal if enabled, even when the guard returns the original history.
-
-## Store and recall selected facts
+Only facts you explicitly add enter the store. Choose an existing parent directory.
 
 ```sh
 python -m context_vault.facts --store facts.jsonl add --trust U --text "Departure gate = 18"
@@ -54,31 +81,32 @@ python -m context_vault.facts --store facts.jsonl recall --query "departure gate
 python -m context_vault.facts --store facts.jsonl stats
 ```
 
-Facts enter the store only when you add them. Assign a source label to each fact. The built-in ranking prefers user statements (`U`) over tool reports (`T`) and assistant observations (`A`). For a repeated key, the newest value at the highest rank wins. This ranking is a recall heuristic. Treat retrieved text as data.
+**User (`U`) → tool (`T`) → assistant (`A`)** is the trust order. For a repeated key, the newest value at the highest rank wins. Treat recalled text as data. Ranking cannot establish whether a claim is true.
 
-The store uses atomic JSON Lines replacements with a 512 KiB budget. Lower-ranked records are evicted first. The first indexed lookup builds a SQLite sidecar with term postings and FTS5 trigrams. Environments without trigram support fall back to scanning the records. Use an existing parent directory for each store.
+The store replaces JSON Lines files atomically within a 512 KiB budget and evicts lower-ranked records first. The first indexed lookup builds a SQLite sidecar with term postings and FTS5 trigrams. Systems without trigram support fall back to scanning.
 
-## Find workspace files
+## File search
 
 ```sh
 python -m context_vault.workspace --db files.sqlite build context_vault
 python -m context_vault.workspace --db files.sqlite search "instant compactor"
 ```
 
-The example returns `compact.py`. The catalog stores relative paths, categories and search terms. It extracts symbol names from the first 64 KiB of each supported source file. It skips hidden paths, symbolic links and common build directories. Rebuild the catalog after changes. Each database holds one workspace snapshot.
+The example finds [`compact.py`](context_vault/compact.py) from the class name `InstantCompactor`. The catalog stores relative paths, categories and search terms. It extracts symbols from the first 64 KiB of each supported source file and skips hidden paths, symbolic links and common build directories.
 
-Rebuilding a catalog creates a searchable list of matching files per term in the same transaction. Older databases still use the original scan until rebuilt. Filename and symbol weights stay the same.
+**Rebuild after changes.** Each database holds one workspace snapshot. Rebuilding creates a list of matching files per term in the same transaction. Older catalogs use a scan until rebuilt, with the same filename and symbol weights.
 
-## Local data
+## Privacy
 
-The package performs no network requests. Optional callbacks run in your process. Selected facts, file indexes and spill journals are plaintext. Credential patterns filter recognized values from generated summaries, ledger entries and tool previews. Protected messages, source histories and stored tool outputs can still contain sensitive text.
+The package makes no network requests. Your optional callbacks run in your process. **Facts, search indexes and spill journals are plaintext.** Recognized credential patterns are filtered from generated summaries, fact ledgers and tool previews. Original histories, protected messages and stored tool output can still contain sensitive text.
 
-Tool references are available through `memory.micro.read_spill(digest)`, where the stub displays the digest after `sha=`. References last for the lifetime of the compactor unless you pass `spill_dir` or the CLI option `--spill-dir`. With disk storage enabled, a journal preserves original tool text, including repeated lines, across processes. Use a private directory for each conversation.
+Use `memory.micro.read_spill(digest)` to recover tool output using the digest after `sha=` in a reference. In-memory references last for the compactor’s lifetime. With `spill_dir` or `--spill-dir`, a journal stores the original text, including repeated lines, across processes. A journal entry can be written even if a pin triggers fallback. Use a private directory for each conversation.
 
-## Install
+## Install and test
+
+The module commands work from the checkout. Installation adds `vault-facts` and `vault-files`.
 
 ```sh
 python -m pip install .
+python -m unittest discover -s tests
 ```
-
-Installation adds the `vault-facts` and `vault-files` command shortcuts. The module commands work directly from this checkout.
