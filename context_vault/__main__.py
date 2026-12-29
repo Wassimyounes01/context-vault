@@ -2,10 +2,10 @@
 import argparse
 import json
 import sys
-from dataclasses import asdict
 from pathlib import Path
 
 from .compact import InstantCompactor
+from .checked import checked_compress
 
 
 def positive_int(text: str) -> int:
@@ -21,6 +21,9 @@ def main() -> None:
     parser.add_argument("--target", type=positive_int, default=24000, help="soft token budget")
     parser.add_argument("--tail", type=positive_int, default=8, help="recent rows to protect (minimum two)")
     parser.add_argument("--spill-dir", type=Path, help="persist original folded tool text for retrieval")
+    parser.add_argument("--pin", action="append", type=int, default=[],
+                        help="require an intact message by zero-based index, repeatable")
+    parser.add_argument("--stats-only", action="store_true", help="omit conversation text")
     args = parser.parse_args()
     try:
         raw = args.source.read_text(encoding="utf-8-sig") if args.source else sys.stdin.read()
@@ -37,8 +40,10 @@ def main() -> None:
             protect_last_n=args.tail,
             spill_dir=args.spill_dir,
         )
-        result = compactor.compress(rows)
-        print(json.dumps({"messages": result.messages, "metrics": asdict(result.metrics)}, indent=2))
+        report = checked_compress(compactor, rows, pins=args.pin)
+        if args.stats_only:
+            del report["messages"]
+        print(json.dumps(report, indent=2))
     except (ValueError, OSError) as error:
         parser.error(str(error))
 

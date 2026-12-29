@@ -36,6 +36,16 @@ Use one instance per conversation. Pass the original history on each turn so tha
 
 The compactor first tries to replace large middle tool outputs with short references. If the result exceeds the target, it summarizes the middle and keeps a bounded fact ledger before the latest user message. It skips the rewrite when the protected rows cover the conversation or the rewrite would expand it. Summaries may omit details. A 2,048-entry process cache speeds up repeated message analysis. Call `context_vault.compact.clear_dissect_cache()` to clear it.
 
+## Keep exact evidence during compression
+
+```sh
+python -m context_vault example.json --tail 2 --pin 2 --stats-only
+```
+
+Use one `--pin` per required message. Indexes start at zero. The example protects a long original observation. If compression omits or changes a pinned message, the selected output falls back to the entire input history. Read `guard.fallback` and recheck your context limit before sending it. The `metrics` object describes the selected output and `guard.candidate_tokens` estimates the attempted compression. Use `--stats-only` to omit message text from the JSON response.
+
+In Python, call `context_vault.checked_compress(memory, history, pins=[0, 2])` with the same prepared compactor. Required messages must appear intact, in their original order and with their original multiplicity. Equality compares complete message objects, including the role and any call IDs. This ensures the specified evidence is available. It cannot ensure a model interprets it correctly. Compaction can still write a spill journal if enabled, even when the guard returns the original history.
+
 ## Store and recall selected facts
 
 ```sh
@@ -56,6 +66,8 @@ python -m context_vault.workspace --db files.sqlite search "instant compactor"
 ```
 
 The example returns `compact.py`. The catalog stores relative paths, categories and search terms. It extracts symbol names from the first 64 KiB of each supported source file. It skips hidden paths, symbolic links and common build directories. Rebuild the catalog after changes. Each database holds one workspace snapshot.
+
+Rebuilding a catalog creates a searchable list of matching files per term in the same transaction. Older databases still use the original scan until rebuilt. Filename and symbol weights stay the same.
 
 ## Local data
 

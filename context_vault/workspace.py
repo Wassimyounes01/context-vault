@@ -72,17 +72,59 @@ def build_index(root: Path, database: Path) -> int:
         connection.execute("DELETE FROM source_catalog")
         catalog = (_record(p, p.relative_to(root).as_posix()) for p in _source_paths(root))
         connection.executemany("INSERT INTO source_catalog VALUES (?, ?, ?)", catalog)
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS source_postings ("
+            "term TEXT, path TEXT, weight INTEGER, PRIMARY KEY (term, path)) WITHOUT ROWID"
+        )
+        connection.execute("DELETE FROM source_postings")
+        # A legacy build can replace source_catalog without updating the index.
+        # Invalidate it on writes and mark it ready only at the end of this transaction.
+        connection.execute("CREATE TABLE IF NOT EXISTS source_index_state (ready INTEGER)")
+        connection.execute("DELETE FROM source_index_state")
+        for event in ("insert", "delete", "update"):
+            connection.execute(
+                f"CREATE TRIGGER IF NOT EXISTS source_changed_{event} AFTER {event} "
+                "ON source_catalog BEGIN DELETE FROM source_index_state; END"
+            )
+        rows = connection.execute("SELECT path, terms FROM source_catalog")
+
+        def postings():
+            for path, words in rows:
+                stem = _terms(Path(path).stem)
+                for word in words.split():
+                    yield word, path, 3 + int(word in stem)
+
+        connection.executemany("INSERT INTO source_postings VALUES (?, ?, ?)", postings())
+        connection.execute("INSERT INTO source_index_state VALUES (1)")
         return connection.execute("SELECT count(*) FROM source_catalog").fetchone()[0]
 
 
 def search(database: Path, query: str, limit: int = 5) -> list[dict]:
     """Rank by matching path and symbol words, breaking ties by path."""
     terms = _terms(query)
-    if not terms or limit <= 0:
+    if not terms or type(limit) is not int or limit <= 0:
         raise ValueError("supply search words and a positive limit")
     uri = Path(database).resolve().as_uri() + "?mode=ro"
     results = []
     with closing(sqlite3.connect(uri, uri=True)) as connection:
+        connection.execute("BEGIN")
+        indexed = connection.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' "
+            "AND name IN ('source_postings', 'source_index_state')"
+        ).fetchone()[0] == 2
+        if indexed and len(terms) <= 500 and connection.execute(
+                "SELECT 1 FROM source_index_state WHERE ready = 1").fetchone():
+            params = ",".join("?" for _ in terms)
+            rows = connection.execute(
+                "SELECT p.path, c.category, SUM(p.weight) AS score "
+                "FROM source_postings AS p JOIN source_catalog AS c ON c.path = p.path "
+                f"WHERE p.term IN ({params}) GROUP BY p.path "
+                "ORDER BY score DESC, p.path LIMIT ?",
+                [*terms, min(limit, 2**63 - 1)],
+            )
+            return [{"path": path, "category": category, "score": score}
+                    for path, category, score in rows]
+        # Support catalogs built by the original release and large query lists.
         for path, category, words in connection.execute("SELECT * FROM source_catalog"):
             hits = len(terms.intersection(words.split()))
             if hits:
