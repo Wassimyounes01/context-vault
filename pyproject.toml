@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "context-vault"
+version = "0.1.0"
+description = "Local conversation compaction, ranked fact recall and workspace search"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+vault-facts = "context_vault.facts:main"
+vault-files = "context_vault.workspace:main"
+
+[tool.setuptools]
+packages = ["context_vault"]

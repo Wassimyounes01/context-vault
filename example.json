@@ -1,0 +1,26 @@
+[
+  {
+    "role": "system",
+    "content": "Answer questions about the upcoming trip."
+  },
+  {
+    "role": "user",
+    "content": "Departure gate = 16"
+  },
+  {
+    "role": "assistant",
+    "content": "The departure board lists several flights. I will check the flight number and departure time against the boarding notice, then look for updated gate assignments and the timestamp on the last announcement. I will also check whether the destination and terminal match the original itinerary. Some of the other flights on this board share destinations, so the flight number is the most reliable way to distinguish them. The latest announcement may supersede the original printed information on the ticket."
+  },
+  {
+    "role": "user",
+    "content": "Departure gate = 18"
+  },
+  {
+    "role": "assistant",
+    "content": "Updated."
+  },
+  {
+    "role": "user",
+    "content": "Which gate?"
+  }
+]
