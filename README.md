@@ -4,6 +4,18 @@
 
 [Quick start](#quick-start) · [Pin evidence](#pin-evidence) · [Python API](#python-api) · [Fact recall](#fact-recall) · [File search](#file-search) · [Privacy](#privacy)
 
+## Which instruction is still current?
+
+A traveler says the flight leaves from gate 16, then corrects it to gate 18. The current fact list should show **18**. The checkpoint preserves the change so another person can see why the earlier instruction no longer applies.
+
+- **Continue a support case** — Pin the customer's exact requirement before trimming older discussion. Bring it back when someone asks what was originally agreed.
+- **Resume a coding task** — Look up a function name in a local workspace index. Use the matching file as the starting point instead of rereading the project.
+
+> [!TIP]
+> Run `python -m context_vault example.json --tail 2` and compare the checkpoint with the current facts in [the travel example](example.json).
+
+A current fact is selected using the recorded source and recency rules. Confirm important changes with the authoritative source.
+
 ## Quick start
 
 Use **Python 3.10+** from the repository root. No model or API key is required.
