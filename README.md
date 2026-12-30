@@ -16,6 +16,18 @@ A traveler says the flight leaves from gate 16, then corrects it to gate 18. The
 
 A current fact is selected using the recorded source and recency rules. Confirm important changes with the authoritative source.
 
+## Keep the exact image credit through a long design chat
+
+A handoff summary can say “credit the photographer” while dropping the precise line the studio agreed to include. A later assistant may then invent its own wording.
+
+**Worked example** — In a six-message history, put “Image courtesy of the campus archive” in the third message. Keep the latest two messages and pin index `2` so the entire original credit message must survive. Inspect the returned history. If the proposed rewrite lost the pinned message, the guard should return the original conversation.
+
+**What you gain** — You can compare the exact credit before handing the chat to a designer. Check `guard.fallback` and the selected size before sending.
+
+**When to keep it simple** — Keep a short chat intact. Preserving a critical message may require the full conversation.
+
+[Compare related tools](../../../genesis-suite/blob/codex/initial-release/TOOLS.md) · [Test against your current workflow](../../../genesis-suite/blob/codex/initial-release/WORKFLOWS.md)
+
 ## Quick start
 
 Use **Python 3.10+** from the repository root. No model or API key is required.
